@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+# wtdeps [dir] — install node_modules in a git worktree (or any checkout), the way that works here:
+#   1. Node from the repo's .nvmrc (hpanel: 26, engine-strict), whatever Node this shell has
+#   2. same package-lock.json as the main checkout: APFS-clone its node_modules (seconds, no network)
+#   3. otherwise refresh the Artifact Registry token on Node < 26 (the helper crashes on 26),
+#      then npm install on the repo's Node
+# Exit 0 = installed. Exit 3 = needs the user: the last line is "needs you: <command>".
+set -uo pipefail
+NODES=/usr/local/n/versions/node
+dir=${1:-$PWD}
+root=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null) || { echo "not a git checkout: $dir"; exit 2; }
+cd "$root" || exit 2
+main=$(git worktree list --porcelain | head -1 | cut -d' ' -f2-)
+[ -f package.json ] || { echo "no package.json in $root"; exit 2; }
+need() { echo "needs you: $1"; exit 3; }
+
+# 1. the repo's Node
+want=$(tr -d 'v \n' < .nvmrc 2>/dev/null)
+if [ -n "$want" ]; then
+  if [ -x "$NODES/$want/bin/node" ]; then nodebin=$NODES/$want/bin
+  else
+    # same major, newest installed
+    v=$(ls "$NODES" | rg "^${want%%.*}\." | sort -V | tail -1)
+    [ -n "$v" ] || need "! sudo n install $want"
+    nodebin=$NODES/$v/bin
+  fi
+  export PATH=$nodebin:$PATH
+fi
+echo "== $root on node $(node -v)"
+
+# 2. fast path: identical lockfile -> clone the main checkout's node_modules (copy-on-write)
+#    different lockfile: the clone is still the base, so npm install only fetches the difference
+if [ "$root" != "$main" ] && [ -d "$main/node_modules" ] && [ -z "$(ls -A node_modules 2>/dev/null)" ]; then
+  echo "== cloning the main checkout's node_modules"
+  rm -rf node_modules
+  if cp -cR "$main/node_modules" node_modules 2>/dev/null; then
+    if cmp -s package-lock.json "$main/package-lock.json"; then
+      [ -f .husky/_/pre-commit ] || { [ -d .husky ] && npx husky >/dev/null 2>&1; }
+      echo "✓ node_modules ready (cloned, lockfile matches)"
+      exit 0
+    fi
+    echo "== lockfile differs from the main checkout: npm install on top of the clone"
+  else
+    echo "!! clone failed, full install"
+    rm -rf node_modules
+  fi
+fi
+
+# 3. registry auth (only when the repo has a private registry)
+scope_reg=$(rg -o '^@[^:]+:registry=\S+' .npmrc ~/.npmrc 2>/dev/null | head -1 | cut -d: -f2-)
+if [ -n "$scope_reg" ]; then
+  scope=${scope_reg%%:*}; reg=${scope_reg#*=}
+  probe() { npm view "$scope/$(rg -o "\"$scope/[^\"]+\"" package.json | head -1 | tr -d '"' | cut -d/ -f2)" version --registry "$reg" >/dev/null 2>&1; }
+  if ! probe; then
+    echo "== registry refused, refreshing the Artifact Registry token"
+    gcloud auth print-access-token >/dev/null 2>&1 || need "! gcloud auth login"
+    old=$(ls "$NODES" | rg '^(2[0-5]|1[0-9])\.' | sort -V | tail -1)
+    [ -n "$old" ] || need "! sudo n install 24"
+    PATH=$NODES/$old/bin:$PATH npx -y google-artifactregistry-auth >/dev/null 2>&1 \
+      || need "! gcloud auth application-default login   (then run: wtdeps $root)"
+    probe || need "! gcloud auth login && gcloud auth application-default login   (registry still refuses; then: wtdeps $root)"
+  fi
+fi
+
+# 4. install on the repo's Node
+if [ -f package-lock.json ] && [ -z "$(ls -A node_modules 2>/dev/null)" ]; then
+  cmd=(npm ci --no-audit --no-fund)
+else
+  cmd=(npm install --no-audit --no-fund)
+fi
+echo "== ${cmd[*]}"
+"${cmd[@]}" 2>&1 | tail -15
+st=${PIPESTATUS[0]}
+[ "$st" -eq 0 ] && echo "✓ node_modules ready" || echo "!! install failed (exit $st)"
+exit "$st"

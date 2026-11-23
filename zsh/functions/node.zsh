@@ -78,3 +78,6 @@ gca() {
   echo "google-artifactregistry-auth on node $v in $repo"
   ( cd "$repo" && PATH=$dir/$v/bin:$PATH npx -y google-artifactregistry-auth "$@" ) && echo "✓ tokens refreshed"
 }
+
+# wtdeps [dir]: node_modules for a worktree on the repo's .nvmrc Node (see dotfiles/bin/wtdeps)
+wtdeps() { ~/Documents/GitHub/dotfiles/bin/wtdeps "$@"; }
