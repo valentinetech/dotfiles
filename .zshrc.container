@@ -14,3 +14,6 @@ source /usr/share/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh
 eval "$(zoxide init zsh --cmd cd)"
 
 alias lg='lazygit'
+
+# The repo is found through the ~/.zshrc symlink. Only cd.zsh: the other functions need the Mac's paths.
+source "${${(%):-%x}:A:h}/zsh/functions/cd.zsh"
