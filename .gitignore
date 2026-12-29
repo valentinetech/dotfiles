@@ -4,5 +4,4 @@
 .LSOverride
 
 # Neovim
-nvim/lazy-lock.json
 nvim/.DS_Store
