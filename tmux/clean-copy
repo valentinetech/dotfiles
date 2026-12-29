@@ -9,7 +9,8 @@ import subprocess
 import sys
 
 MARKER = re.compile(r"^(\s*)[⏺●⎿](\s)")
-BLOCK_START = re.compile(r"^(\s*([-*+•]|\d+[.)]|#+|>|\||```)\s?)")
+# A bullet needs a space after it: a wrapped command can start a line with -std=gnu99 or --flag.
+BLOCK_START = re.compile(r"^\s*(([-*+•]|\d+[.)]|#+|>|\|)(\s|$)|\|[-:]|```)")
 
 lines = [line.rstrip() for line in sys.stdin.read().split("\n")]
 # Swap markers for spaces so they count as indent and dedent away below.
